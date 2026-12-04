@@ -1339,12 +1339,12 @@ const CLIENTI_ESEMPIO = () => [
   { nome: 'Cliente esempio 2', zona: 'Roma Nord', righe: [{ tipo: 'doppia', rif: 'PF1', L: 2460, H: 2650, pz: 4 }, { tipo: 'aries', rif: 'F2', L: 900, H: 1200, pz: 8 }] },
   { nome: 'Cliente esempio 3', zona: 'Fiumicino', righe: [{ tipo: 'aries', rif: 'F3', L: 1820, H: 1700, pz: 10 }, { tipo: 'singola', rif: 'P2', L: 1747, H: 2650, pz: 6 }] }
 ];
-const furgoneBase = () => ({ mezzo: 'sprinter', modo: 'sciolte', misure: {}, carico: JSON.parse(JSON.stringify(CARICO_BASE)), clienti: CLIENTI_ESEMPIO(), colora: 'modello' });
+const furgoneBase = () => ({ mezzo: 'sprinter', modo: 'sciolte', misure: {}, carico: JSON.parse(JSON.stringify(CARICO_BASE)), clienti: [], colora: 'modello' });
 function normFurgone(f) {
   const b = furgoneBase();
   if (!f || typeof f !== 'object') return b;
   return { mezzo: FURGONI_BASE[f.mezzo] ? f.mezzo : b.mezzo, modo: ['sciolte', 'casse', 'giro'].includes(f.modo) ? f.modo : b.modo, misure: f.misure && typeof f.misure === 'object' ? f.misure : {},
-    carico: Object.assign(b.carico, f.carico || {}), clienti: Array.isArray(f.clienti) ? f.clienti : b.clienti, colora: f.colora === 'cliente' ? 'cliente' : 'modello' };
+    carico: Object.assign(b.carico, f.carico || {}), clienti: Array.isArray(f.clienti) ? f.clienti.filter(c => !/^Cliente esempio \d/.test((c && c.nome) || '')) : b.clienti, colora: f.colora === 'cliente' ? 'cliente' : 'modello' };
 }
 /* righe di distinta → singoli pezzi sciolti (collo: sezione sw × sh, lunghezza len) */
 function pezziDaRighe(items, P, modelli) {
