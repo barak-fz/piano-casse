@@ -3612,11 +3612,12 @@ ${JSON.stringify(stesse.map(perChat))}`;
 
   /* ===== COLLEGAMENTO FZ IQ: accesso, dati Mago/FZTEC, alluminio LME, catalogo e archivio condivisi ===== */
   const FZ = { url: 'https://xxxjdtulupzoflcxnmea.supabase.co', key: 'sb_publishable_7af9vQbUJZPMUl0Vpa7Eng_6oB5KFKB', sb: null, utente: null, ok: false,
-    fonte: null, quando: null, profili: {}, detr: {}, allu: null, errore: '', catRemoto: null };
+    fonte: null, quando: null, profili: {}, detr: {}, serie: {}, allu: null, errore: '', catRemoto: null };
   const AUTH_KEY = 'piano-casse-auth';
   function usaDati(d, fonte) {
     FZ.profili = {}; (d.profili || []).forEach(r => { FZ.profili[r.codice] = r; });
     FZ.detr = {}; (d.detrazioni || []).forEach(r => { FZ.detr[r.serie + '|' + r.codice] = r; });
+    FZ.serie = {}; (d.serie || []).forEach(r => { FZ.serie[r.serie] = r; });
     FZ.allu = d.alluminio || null; FZ.fonte = fonte; FZ.quando = d.creata || (d.alluminio && d.alluminio.data) || null;
   }
   if (FZ_ISTANTANEA) usaDati(FZ_ISTANTANEA, 'istantanea');
@@ -3648,15 +3649,16 @@ ${JSON.stringify(stesse.map(perChat))}`;
   async function fzCarica() {
     FZ.errore = '';
     try {
-      const [pr, de, al] = await Promise.all([tutte('pc_profili', 'codice,descrizione,kg_m,metri_barra,fonte', 'codice'), tutte('pc_detrazioni', 'serie,codice,descrizione,base,pezzi,detrazione_mm,campioni,scarto_mm', 'serie'),
-        FZ.sb.from('pc_alluminio').select('*').order('data', { ascending: false }).limit(10)]);
+      const [pr, de, al, se] = await Promise.all([tutte('pc_profili', 'codice,descrizione,kg_m,metri_barra,fonte', 'codice'), tutte('pc_detrazioni', 'serie,codice,descrizione,base,pezzi,detrazione_mm,campioni,scarto_mm', 'serie'),
+        FZ.sb.from('pc_alluminio').select('*').order('data', { ascending: false }).limit(10),
+        FZ.sb.from('pc_catalogo').select('dati').eq('id', 'serie_fztec').maybeSingle()]);
       if (al.error) throw al.error;
       if (!pr.length) { FZ.ok = false; FZ.errore = 'Questo account non vede i dati del Piano Casse: serve un ruolo FZ IQ interno (admin, direzione, operator, marketing).'; }
       else {
         const righe = al.data || [], u = righe[0], cp = righe.find(r => r.premio_eur_kg != null);
         const allu = u ? Object.assign({}, u) : null;
         if (allu && allu.premio_eur_kg == null && cp) Object.assign(allu, { premio_eur_kg: cp.premio_eur_kg, mago_eur_kg: cp.mago_eur_kg, profilo_eur_kg: allu.lme_eur_kg != null ? +allu.lme_eur_kg + +cp.premio_eur_kg : null });
-        usaDati({ profili: pr, detrazioni: de, alluminio: allu, creata: new Date().toISOString() }, 'live');
+        usaDati({ profili: pr, detrazioni: de, serie: (se && se.data && se.data.dati && se.data.dati.serie) || [], alluminio: allu, creata: new Date().toISOString() }, 'live');
         FZ.ok = true;
       }
     } catch (e) {
@@ -3691,13 +3693,13 @@ ${JSON.stringify(stesse.map(perChat))}`;
   const eur = (x, d) => '€ ' + num(x, d == null ? 2 : d);
   function fzRiquadro() {
     const a = FZ.allu, quando = FZ.fonte === 'live' ? 'dati FZ IQ aggiornati ogni giorno alle 13:00 e alle 19:00' : FZ.fonte === 'istantanea' ? 'istantanea dei dati FZ del ' + new Date(FZ.quando).toLocaleDateString('it-IT') + ' · accedi per i dati del giorno' : 'accedi con FZ IQ per i dati reali';
-    const nP = Object.keys(FZ.profili).length, nD = Object.keys(FZ.detr).length;
+    const nP = Object.keys(FZ.profili).length, nD = Object.keys(FZ.detr).length, nS = Object.keys(FZ.serie).length;
     const allu = a ? `<div class="allu"><div><span>Alluminio LME cash</span><b>${num(a.lme_usd_t)} $/t</b><small>${esc(new Date(a.data).toLocaleDateString('it-IT', { day: 'numeric', month: 'long' }))}${a.eur_usd ? ' · cambio BCE ' + num(a.eur_usd, 4) : ''}</small></div>
         <div><span>LME in euro</span><b>${a.lme_eur_kg != null ? eur(a.lme_eur_kg, 3) + '/kg' : '—'}</b><small>dollari ÷ cambio ÷ 1000</small></div>
         <div><span>+ premio profili</span><b>${a.premio_eur_kg != null ? eur(a.premio_eur_kg, 3) + '/kg' : '—'}</b><small>fatture Mago ultimi 90 gg ${a.mago_eur_kg != null ? eur(a.mago_eur_kg, 2) + '/kg' : ''} − LME medio</small></div>
         <div class="forte"><span>Profilo stimato oggi</span><b>${a.profilo_eur_kg != null ? eur(a.profilo_eur_kg, 2) + '/kg' : '—'}</b><small>usato per il valore dell'alluminio</small></div></div>`
       : `<p class="muted">Prezzo dell'alluminio non disponibile.</p>`;
-    return `${allu}${notaAllu()}<p class="muted piccolo">${esc(quando)}${nP ? ` · ${num(nP)} profili con kg/m da Mago · ${num(nD)} tagli ricavati dagli ordini FZTEC` : ''}</p>`;
+    return `${allu}${notaAllu()}<p class="muted piccolo">${esc(quando)}${nP ? ` · ${num(nP)} profili con kg/m da Mago (Materie prime)${nS ? ` · ${num(nS)} serie FZTEC con i loro profili` : ''} · ${num(nD)} tagli delle formule FZTEC` : ''}</p>`;
   }
   const prezzoAllu = () => (FZ.allu && FZ.allu.profilo_eur_kg != null ? +FZ.allu.profilo_eur_kg : null);
   const URL_LME = 'https://www.westmetall.com/en/markdaten.php?action=table&field=LME_Al_cash', URL_BCE = 'https://www.ecb.europa.eu/stats/policy_and_exchange_rates/euro_reference_exchange_rates/html/index.en.html';
@@ -3740,14 +3742,33 @@ ${JSON.stringify(stesse.map(perChat))}`;
       else catSporcoRemoto = true;
     } catch (e) {}
   }
+  /* serie FZTEC (Aria Tecnica › SERIE): ruolo del profilo nel catalogo → tipo struttura FZTEC */
+  const RUOLI_FZ = { 'cassonetto': ['Cassonetto Zanzariera'], 'tubo avvolgimento': ['Tubo Avvolgirete'], 'guida laterale': ['Guida Verticale Zanzariera'],
+    'guida superiore': ['Guida alta'], 'guida inferiore': ['Guida bassa'], 'guida mobile a scomparsa': ['Guida bassa'], 'barra maniglia': ['Barra maniglia', 'Maniglia Verticale'],
+    'incontro-riscontro': ['Incontro-Riscontro'] };
+  const nomeSerie = s => String(s || '').toUpperCase().replace(/\s+/g, ' ').trim();
+  function serieDaNome(m) {   // solo se il nome del modello coincide con la descrizione di UNA serie FZTEC attiva
+    const n = nomeSerie(m.nome), hit = Object.values(FZ.serie).filter(s => nomeSerie(s.descr) === n);
+    return hit.length === 1 ? hit[0].serie : '';
+  }
+  function codiceDaSerie(m, p) {
+    const s = FZ.serie[String(m.serie || '').trim().toUpperCase()], ruoli = RUOLI_FZ[String(p.nome || '').trim().toLowerCase()];
+    if (!s || !ruoli) return '';
+    for (const r of ruoli) { const hit = s.profili.filter(x => x.struttura.toLowerCase() === r.toLowerCase()); if (hit.length) return hit[0].codice; }
+    return '';
+  }
   function applicaDatiFZ() {
+    if (Object.keys(FZ.serie).length) CATALOGO.modelli.forEach(m => {
+      if (!m.serie) { const s = serieDaNome(m); if (s) { m.serie = s; m.serieAuto = 1; } }
+      m.profili.forEach(p => { if (!p.codice && !p.codMan) { const c = codiceDaSerie(m, p); if (c) { p.codice = c; p.codAuto = 1; } } });
+    });
     CATALOGO.modelli.forEach(m => m.profili.forEach(p => {
       const c = baseCod(p.codice);
       if (!c) { delete p.fonte; delete p.fonteDet; return; }
       const pr = FZ.profili[c];
       if (!p.pesoMan) { if (pr) { p.peso = +pr.kg_m; p.fonte = pr.fonte === 'fztec' ? 'FZTEC' : 'Mago'; } else if (FZ.fonte) p.fonte = 'manca'; }
       const d = m.serie && FZ.detr[String(m.serie).trim().toUpperCase() + '|' + c];
-      if (d && !p.detMan) { p.base = d.base; p.det = Math.round(d.detrazione_mm / d.pezzi * 10) / 10; p.fonteDet = d.campioni; }
+      if (d && !p.detMan) { p.base = d.base; p.det = Math.round(d.detrazione_mm / d.pezzi * 10) / 10; p.fonteDet = d.campioni; p.fonteDetTxt = /^tagli FZTEC/.test(d.descrizione || '') ? d.descrizione : ''; }
       else if (!p.detMan) delete p.fonteDet;
     }));
   }
@@ -3806,13 +3827,15 @@ ${JSON.stringify(stesse.map(perChat))}`;
     const optBase = v => CAT_BASI.map(b => `<option${b === v ? ' selected' : ''}>${b}</option>`).join('');
     const fonte = p => p.fonte === 'Mago' || p.fonte === 'FZTEC' ? `<span class="fonte ok" title="kg/m da ${p.fonte}${FZ.profili[baseCod(p.codice)] ? ': ' + esc(FZ.profili[baseCod(p.codice)].descrizione || '') : ''}">${p.fonte}</span>`
       : p.pesoMan ? '<span class="fonte man" title="Valore scritto a mano">a mano</span>' : p.fonte === 'manca' ? '<span class="fonte err" title="Codice non trovato in Mago, o conversione kg/m errata in Mago">non in Mago</span>' : '';
-    const fonteDet = p => p.fonteDet ? `<span class="fonte ok" title="Ricavato da ${num(p.fonteDet)} ordini FZTEC">FZTEC</span>` : p.detMan ? '<span class="fonte man">a mano</span>' : '';
+    const fonteDet = p => p.fonteDet ? `<span class="fonte ok" title="${p.fonteDetTxt ? esc(p.fonteDetTxt) + ' · taglio calcolato da FZTEC con le sue formule su ' + num(p.fonteDet) + ' zanzariere ordinate dal 2025' : 'Ricavato da ' + num(p.fonteDet) + ' ordini FZTEC'}">FZTEC</span>` : p.detMan ? '<span class="fonte man">a mano</span>' : '';
     el.innerHTML = `
       <div class="cat-testa">
         <label class="campo-v grande"><span>Modello</span><input data-cm="nome" value="${esc(m.nome)}"></label>
         <label class="campo-v"><span>Linea</span><input data-cm="linea" value="${esc(m.linea || '')}"></label>
-        <label class="campo-v"><span>Serie FZTEC</span><input data-cm="serie" value="${esc(m.serie || '')}" placeholder="es. ARIES" title="Con la serie, le detrazioni di taglio arrivano dagli ordini reali FZTEC"></label>
+        <label class="campo-v"><span>Serie FZTEC</span><input data-cm="serie" list="cat-serie-fz" value="${esc(m.serie || '')}" placeholder="es. ARIES" title="Con la serie arrivano da FZTEC i codici dei profili (Aria Tecnica › SERIE) e le detrazioni di taglio dagli ordini reali"></label>
+        <datalist id="cat-serie-fz">${Object.values(FZ.serie).map(s => `<option value="${esc(s.serie)}">${esc(s.descr)}</option>`).join('')}</datalist>
       </div>
+      ${serieRiquadro(m)}
       <div class="cat-prova">
         <span class="f-sotto">Misura di prova</span>
         <label class="campo-v"><span>L (mm)</span><input type="number" id="cat-L" value="${UI_CAT.L}" min="100" step="10"></label>
@@ -3823,7 +3846,7 @@ ${JSON.stringify(stesse.map(perChat))}`;
       <h3>Profili <small class="muted">kg/m da Mago con il codice · taglio da FZTEC con la serie · ogni valore si può scrivere a mano</small></h3>
       <div class="scroll"><table class="cat-t"><thead><tr><th>Profilo</th><th>Codice Mago</th><th>Misura</th><th class="n">Tagli</th><th class="n">Detraz. mm</th><th class="n">Taglio mm</th><th class="n">kg/m</th><th class="n">kg</th><th></th></tr></thead><tbody>
         ${m.profili.map((p, i) => p.lb ? '' : `<tr><td><input data-cp="${i}" data-k="nome" value="${esc(p.nome)}"></td>
-          <td><input data-cp="${i}" data-k="codice" value="${esc(p.codice || '')}" placeholder="PRO…" class="cod"></td>
+          <td><input data-cp="${i}" data-k="codice" value="${esc(p.codice || '')}" placeholder="PRO…" class="cod">${p.codAuto ? '<span class="fonte ok" title="Codice dalla serie FZTEC (Aria Tecnica › SERIE)">serie</span>' : ''}</td>
           <td><select data-cp="${i}" data-k="base">${optBase(p.base)}</select></td>
           <td><input class="num" data-cp="${i}" data-k="qta" value="${n2(p.qta)}" inputmode="decimal"></td>
           <td><input class="num" data-cp="${i}" data-k="det" value="${n2(p.det)}" inputmode="decimal">${fonteDet(p)}</td>
@@ -3849,6 +3872,12 @@ ${JSON.stringify(stesse.map(perChat))}`;
         <td><input class="num" data-crp="${esc(m.rete.rid)}" value="${n2((CATALOGO.reti.find(x => x.id === m.rete.rid) || {}).peso)}" inputmode="decimal" title="Vale per tutti i modelli con questa rete"></td><td class="n calc">${num(r.kR, 3)}</td></tr></tbody></table></div>
       <div class="riga-btn"><button class="btn sec piccolo-btn" type="button" id="cat-duplica">Duplica modello</button><button class="btn sec piccolo-btn" type="button" id="cat-elimina">${UI_CAT.elimina === m.id ? 'Conferma eliminazione' : 'Elimina modello'}</button></div>`;
   }
+  function serieRiquadro(m) {
+    const cod = String(m.serie || '').trim().toUpperCase(); if (!cod || !Object.keys(FZ.serie).length) return '';
+    const s = FZ.serie[cod];
+    if (!s) return `<p class="avviso-mancano">La serie ${esc(cod)} non è tra le serie attive di FZTEC.</p>`;
+    return `<p class="muted piccolo">Serie FZTEC <b>${esc(s.serie)}</b> · ${esc(s.descr)}${m.serieAuto ? ' (trovata dal nome del modello)' : ''} — profili in Aria Tecnica: ${s.profili.map(p => `<b>${esc(p.codice)}</b> ${esc(p.struttura.toLowerCase())}${FZ.profili[p.codice] ? ' ' + num(+FZ.profili[p.codice].kg_m, 3) + ' kg/m' : ''}`).join(' · ')}</p>`;
+  }
   function trovaUso(id) { return stato.modelli.some(m => m.cat === id) || stato.items.some(it => it.cat === id); }
   let catTimer = null;
   function ricalcolaDopo() { clearTimeout(catTimer); catTimer = setTimeout(() => { disegnaDistinta(); aggiorna(); }, 400); }
@@ -3865,11 +3894,11 @@ ${JSON.stringify(stesse.map(perChat))}`;
     ed.addEventListener('change', e => {
       const t = e.target, m = catModello(UI_CAT.sel); if (!m) return;
       if (t.id === 'cat-L' || t.id === 'cat-H') { const v = leggiNum(t.value); if (v > 0) UI_CAT[t.id.slice(4)] = v; disegnaCatalogo(); return; }
-      if (t.dataset.cm) { m[t.dataset.cm] = t.value.trim(); if (t.dataset.cm === 'serie') { m.serie = m.serie.toUpperCase(); applicaDatiFZ(); } }
+      if (t.dataset.cm) { m[t.dataset.cm] = t.value.trim(); if (t.dataset.cm === 'serie') { m.serie = m.serie.toUpperCase(); delete m.serieAuto; m.profili.forEach(p => { if (p.codAuto) { p.codice = ''; delete p.codAuto; } }); applicaDatiFZ(); } }
       else if (t.dataset.cp != null) {
         const p = m.profili[+t.dataset.cp], k = t.dataset.k;
         if (k === 'nome' || k === 'base') p[k] = t.value;
-        else if (k === 'codice') { p.codice = t.value.trim().toUpperCase(); delete p.pesoMan; applicaDatiFZ(); }
+        else if (k === 'codice') { p.codice = t.value.trim().toUpperCase(); p.codMan = 1; delete p.codAuto; delete p.pesoMan; applicaDatiFZ(); }
         else { p[k] = leggiNum(t.value); if (k === 'peso') p.pesoMan = 1; if (k === 'det') p.detMan = 1; }
         if (k === 'base') p.detMan = 1;
       } else if (t.dataset.ca != null) { const a = m.accessori[+t.dataset.ca]; a[t.dataset.k] = t.dataset.k === 'nome' ? t.value : leggiNum(t.value); }
