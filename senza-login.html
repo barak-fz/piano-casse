@@ -186,6 +186,9 @@ input, select, textarea, .nota textarea, .chat-form textarea { border-radius: 8p
 .visore { position: relative; height: clamp(320px, 55vh, 540px); border-radius: 14px; overflow: hidden; background: radial-gradient(120% 90% at 50% 20%, var(--scena), var(--scena-2)); }
 .visore canvas { display: block; width: 100%; height: 100%; touch-action: none; cursor: grab; }
 .visore canvas:active { cursor: grabbing; }
+.nota-allu { margin-top: 12px; padding: 10px 14px; border-left: 3px solid var(--accent, #0098aa); background: color-mix(in srgb, var(--accent, #0098aa) 7%, transparent); border-radius: 8px; font-size: 13.5px; line-height: 1.55; }
+.nota-allu a { color: inherit; text-decoration: underline; }
+.visore canvas.sopra3d { position: absolute; inset: 0; pointer-events: none; }
 .info3d { position: absolute; left: 12px; top: 12px; max-width: min(340px, calc(100% - 24px)); background: color-mix(in srgb, var(--surface) 92%, transparent); border-radius: 12px; padding: 8px 12px; box-shadow: var(--ombra); font-size: 14px; }
 .info3d b { font-family: var(--display); font-size: 17px; }
 .aiuto3d { position: absolute; right: 12px; bottom: 12px; max-width: calc(100% - 24px); font-size: 12px; color: var(--muted); background: color-mix(in srgb, var(--surface) 85%, transparent); padding: 4px 10px; border-radius: 999px; }
@@ -1768,7 +1771,7 @@ if (typeof module !== 'undefined') module.exports = { calcola, caricaContainer, 
         <td class="n">${num(x.m2, 1)}</td><td class="n">${num(x.ml, 1)} <span class="muted piccolo">(${esc(minuscolo(x.m.lin))})</span></td>
         <td>${x.m.unita === 'cat' ? 'catalogo · ' + esc((catModello(x.m.cat) || {}).nome || '?') : x.m.unita === 'ml' ? 'kg/ml · ' + num(x.m.kgMl, 2) : 'kg/m² · ' + num(x.m.kg, 2)}</td><td class="n">${num(x.kg)} kg</td>
         <td>${x.prec}${x.conCat ? `<br><span class="muted piccolo">${x.conCat}</span>` : ''}</td><td class="n">${x.allu ? num(x.allu) + ' kg' + (prezzoAllu() ? '<br><span class="muted piccolo">' + eur(x.allu * prezzoAllu(), 0) + '</span>' : '') : '–'}</td><td>${x.casse.map(esc).join(', ')}</td></tr>`).join('')}
-      </tbody><tfoot><tr><th>Totale</th><th class="n">${num(tot.pz)}</th><th></th><th class="n">${num(tot.m2, 1)}</th><th class="n">${num(tot.ml, 1)}</th><th></th><th class="n">${num(tot.kg)} kg</th><th></th><th class="n">${tot.allu ? num(tot.allu) + ' kg' + (prezzoAllu() ? '<br>' + eur(tot.allu * prezzoAllu(), 0) : '') : ''}</th><th></th></tr></tfoot></table>`;
+      </tbody><tfoot><tr><th>Totale</th><th class="n">${num(tot.pz)}</th><th></th><th class="n">${num(tot.m2, 1)}</th><th class="n">${num(tot.ml, 1)}</th><th></th><th class="n">${num(tot.kg)} kg</th><th></th><th class="n">${tot.allu ? num(tot.allu) + ' kg' + (prezzoAllu() ? '<br>' + eur(tot.allu * prezzoAllu(), 0) : '') : ''}</th><th></th></tr></tfoot></table>${tot.allu ? notaAllu() : ''}`;
   }
   function disegnaElenco() {
     const righe = ris.casse.map(c => `<tr class="riga-cassa${c.id === selezionata ? ' sel' : ''}" data-cassa="${esc(c.id)}">
@@ -2210,7 +2213,7 @@ if (typeof module !== 'undefined') module.exports = { calcola, caricaContainer, 
         const d = await res.json().catch(() => ({}));
         if (!res.ok) throw errore(res.status === 429 ? 'rate_limited' : res.status === 401 ? 'zeta_login' : res.status === 403 ? 'zeta_ruolo' : res.status === 404 ? 'zeta_spento' : res.status === 413 ? 'prompt_too_large' : 'upstream_error', d.error || '');
         const blocchi = d.content || [];
-        const testo = blocchi.filter(b => b.type === 'text').map(b => b.text).join('\n').trim();
+        const testo = blocchi.filter(b => b.type === 'text').map(b => b.text).join('\n').replace(/\*\*|__|`/g, '').replace(/^\s{0,3}#{1,6}\s*/gm, '').replace(/^(\s*)\* /gm, '$1- ').trim();
         const usi = blocchi.filter(b => b.type === 'tool_use');
         if (d.stop_reason !== 'tool_use' || !usi.length) { if (!testo) throw errore('empty_completion'); return { text: testo }; }
         if (testo && opz.onText) opz.onText({ text: testo + '\n…' });
@@ -3145,7 +3148,247 @@ ${JSON.stringify(stesse.map(perChat))}`;
     window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => richiedi());
     return { S, richiedi, inquadra };
   }
-  const vistaF = creaVista($('visore-f'), pick => {
+  /* --- vista 3D realistica del furgone (Three.js / WebGL). Se WebGL o la libreria mancano resta la vista Canvas 2D. --- */
+  function caricaThree() {
+    if (window.THREE) return Promise.resolve();
+    if (caricaThree.p) return caricaThree.p;
+    caricaThree.p = new Promise((ok, ko) => {
+      const s = document.createElement('script');
+      s.src = 'https://cdnjs.cloudflare.com/ajax/libs/three.js/0.160.0/three.min.js';
+      s.onload = () => (window.THREE ? ok() : ko(new Error('three')));
+      s.onerror = () => ko(new Error('three'));
+      document.head.appendChild(s);
+    });
+    return caricaThree.p;
+  }
+  function creaVista3(el, onScegli, S) {
+    const T = window.THREE;
+    let renderer;
+    try { renderer = new T.WebGLRenderer({ antialias: true, alpha: true, powerPreference: 'high-performance' }); } catch (e) { return null; }
+    if (!renderer.getContext()) return null;
+    const MM = 0.001;
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    renderer.shadowMap.enabled = true; renderer.shadowMap.type = T.PCFSoftShadowMap;
+    renderer.toneMapping = T.ACESFilmicToneMapping; renderer.toneMappingExposure = 1.05;
+    const tela = renderer.domElement; tela.setAttribute('aria-label', 'Vista 3D del furgone'); tela.className = 'tela3d';
+    const sopra = document.createElement('canvas'); sopra.className = 'sopra3d'; sopra.setAttribute('aria-hidden', 'true');
+    el.prepend(sopra); el.prepend(tela);
+    const g2 = sopra.getContext('2d');
+    const scena = new T.Scene();
+    const camera = new T.PerspectiveCamera(35, 1, 0.05, 300);
+    scena.add(new T.HemisphereLight(0xffffff, 0x9aa4aa, 1.15));
+    const sole = new T.DirectionalLight(0xffffff, 2.1);
+    sole.castShadow = true; sole.shadow.mapSize.set(2048, 2048); sole.shadow.bias = -0.0004; sole.shadow.normalBias = 0.02;
+    Object.assign(sole.shadow.camera, { left: -8, right: 8, top: 8, bottom: -8, near: 0.5, far: 40 });
+    scena.add(sole, sole.target);
+    const fill = new T.DirectionalLight(0xdfe9ff, 0.55); scena.add(fill, fill.target);
+    const gruppo = new T.Group(); scena.add(gruppo);
+    const col = (rgb) => new T.Color().setRGB(rgb[0] / 255, rgb[1] / 255, rgb[2] / 255, T.SRGBColorSpace);
+    const mat = (o) => new T.MeshStandardMaterial(o);
+    const VERNICE = mat({ color: 0xf2f4f5, roughness: 0.32, metalness: 0.15 });
+    const NERO = mat({ color: 0x23272b, roughness: 0.8, metalness: 0.05 });
+    const PLASTICA = mat({ color: 0x3a3f44, roughness: 0.6 });
+    const VETRO = mat({ color: 0x1b2730, roughness: 0.08, metalness: 0.7, transparent: true, opacity: 0.88 });
+    const GOMMA = mat({ color: 0x1c1f22, roughness: 0.92 });
+    const CERCHIO = mat({ color: 0xc3c9ce, roughness: 0.28, metalness: 0.85 });
+    const LEGNO_P = mat({ color: 0xc8a674, roughness: 0.85 });
+    const FARO = mat({ color: 0xf6f8ff, roughness: 0.1, metalness: 0.3, emissive: 0xdfe6ff, emissiveIntensity: 0.35 });
+    const FANALE = mat({ color: 0xc0392b, roughness: 0.25, emissive: 0x7a1010, emissiveIntensity: 0.3 });
+    const box = (x0, y0, z0, x1, y1, z1, m, ombra = true) => {
+      const me = new T.Mesh(new T.BoxGeometry((x1 - x0) * MM, (y1 - y0) * MM, (z1 - z0) * MM), m);
+      me.position.set((x0 + x1) / 2 * MM, (y0 + y1) / 2 * MM, (z0 + z1) / 2 * MM);
+      me.castShadow = ombra; me.receiveShadow = true; gruppo.add(me); return me;
+    };
+    let pannelli = [], pickabili = [], chiave = null, terraY = -0.695;
+    const pulisci = () => {
+      gruppo.traverse(o => { if (o.geometry) o.geometry.dispose(); if (o.material && o.material.userData && o.material.userData.proprio) o.material.dispose(); });
+      gruppo.clear(); pannelli = []; pickabili = [];
+    };
+    function costruisci() {
+      pulisci();
+      const v = S.van || { L: 3000, W: 1700, H: 1800 };
+      const L = v.L, W = v.W, H = v.H, yt = H + 40;
+      const ruote = S.ruote || [];
+      terraY = ruote.length ? (ruote[0].c[1] - ruote[0].r) * MM : -0.695;
+      // terra che riceve l'ombra
+      const terra = new T.Mesh(new T.PlaneGeometry(80, 80), new T.ShadowMaterial({ opacity: 0.22 }));
+      terra.rotation.x = -Math.PI / 2; terra.position.y = terraY; terra.receiveShadow = true; gruppo.add(terra);
+      // telaio e paraurti
+      box(-2280, -470, 120, L - 40, -380, W - 120, NERO);
+      box(-2440, -400, -30, -2330, -150, W + 30, PLASTICA);
+      box(L, -400, -10, L + 110, -230, W + 10, PLASTICA);
+      // cassone: pianale in legno e pareti (le pareti verso chi guarda diventano trasparenti)
+      box(0, -18, 0, L, 0, W, LEGNO_P, false);
+      box(-30, -70, -40, L + 30, -18, W + 40, VERNICE);
+      const pan = (x0, y0, z0, x1, y1, z1, n) => {
+        const m = mat({ color: 0xf2f4f5, roughness: 0.32, metalness: 0.15, transparent: true, opacity: 0.97 }); m.userData.proprio = true;
+        const me = box(x0, y0, z0, x1, y1, z1, m); me.userData.n = new T.Vector3(...n);
+        pannelli.push(me); return me;
+      };
+      pan(-30, -18, -40, L + 30, yt, 0, [0, 0, -1]);
+      pan(-30, -18, W, L + 30, yt, W + 40, [0, 0, 1]);
+      pan(-30, H, 0, L + 30, yt, W, [0, 1, 0]);
+      pan(L, -18, 0, L + 30, H, W, [1, 0, 0]);
+      // spigoli del cassone: restano visibili anche quando le pareti sono trasparenti
+      const spigoli = new T.LineSegments(new T.EdgesGeometry(new T.BoxGeometry((L + 60) * MM, (yt + 70) * MM, (W + 80) * MM)), new T.LineBasicMaterial({ color: 0x7d8a92, transparent: true, opacity: 0.6 }));
+      spigoli.position.set(L / 2 * MM, (yt - 70) / 2 * MM, W / 2 * MM); gruppo.add(spigoli);
+      const giunto = new T.BufferGeometry().setFromPoints([new T.Vector3((L + 31) * MM, -18 * MM, W / 2 * MM), new T.Vector3((L + 31) * MM, H * MM, W / 2 * MM)]);
+      gruppo.add(new T.Line(giunto, new T.LineBasicMaterial({ color: 0x7d8a92, transparent: true, opacity: 0.6 })));
+      // fanali posteriori
+      [[-40, 60], [W - 60, W + 40]].forEach(([z0, z1]) => box(L + 20, 300, z0, L + 45, 700, z1, FANALE, false));
+      // cabina: profilo laterale estruso con spigoli arrotondati
+      const yv = Math.min(560, H * 0.32), yc = Math.min(yt, Math.max(1500, H * 0.9));
+      const sh = new T.Shape();
+      [[-30, -380], [-30, yt], [-1000, yc], [-1720, yv], [-2290, yv - 150], [-2370, 140], [-2370, -380]].forEach(([x, y], i) => i ? sh.lineTo(x * MM, y * MM) : sh.moveTo(x * MM, y * MM));
+      const cab = new T.Mesh(new T.ExtrudeGeometry(sh, { depth: (W + 20) * MM, bevelEnabled: true, bevelThickness: 0.03, bevelSize: 0.03, bevelSegments: 4, curveSegments: 6 }), VERNICE);
+      cab.position.z = -10 * MM; cab.castShadow = true; cab.receiveShadow = true; gruppo.add(cab);
+      // parabrezza
+      const pb = (a, b, c, d) => { const ge = new T.BufferGeometry().setFromPoints([a, b, c, a, c, d].map(p => new T.Vector3(p[0] * MM, p[1] * MM, p[2] * MM))); ge.computeVertexNormals(); const me = new T.Mesh(ge, VETRO); me.material.side = T.DoubleSide; gruppo.add(me); return me; };
+      const off = 40, ix = (y) => -1720 + (y - yv) / (yc - yv) * (720), sx = 25;
+      const nx = -(yc - yv), ny = 720, nl = Math.hypot(nx, ny), ox = nx / nl * 55, oy = ny / nl * 55;
+      pb([ix(yv + 60) + ox, yv + 60 + oy, 60 - off], [ix(yc - 60) + ox, yc - 60 + oy, 60 - off], [ix(yc - 60) + ox, yc - 60 + oy, W - 60 + off], [ix(yv + 60) + ox, yv + 60 + oy, W - 60 + off]);
+      // finestrini laterali della cabina
+      const yf0 = Math.max(yv + 280, 820), yf1 = Math.min(yc - 90, yt - 160);
+      [-52, W + 52].forEach(z => pb([ix(yf0) + 40, yf0, z], [ix(yf1) + 40, yf1, z], [-320, yf1, z], [-320, yf0, z]));
+      // fari, griglia, specchietti, maniglie
+      [[40, 330], [W - 330, W - 40]].forEach(([z0, z1]) => box(-2400, yv - 300, z0, -2350, yv - 190, z1, FARO, false));
+      box(-2395, 40, 360, -2355, yv - 330, W - 360, PLASTICA, false);
+      [[-260, -90], [W + 90, W + 260]].forEach(([z0, z1]) => { box(-1620, yv + 300, z0, -1520, yv + 520, z1, PLASTICA); });
+      [-48, W + 48].forEach(z => box(-700, yv + 120, z - 6, -560, yv + 160, z + 6, PLASTICA, false));
+      // ruote: pneumatico, cerchio, mozzo
+      ruote.forEach(r => {
+        const lato = r.c[2] < W / 2 ? -1 : 1, zc = (lato < 0 ? 60 : W - 60) * MM;
+        const add = (rad, larg, m, dz) => { const me = new T.Mesh(new T.CylinderGeometry(rad * MM, rad * MM, larg * MM, 40), m); me.rotation.x = Math.PI / 2; me.position.set(r.c[0] * MM, r.c[1] * MM, zc + dz * MM * lato); me.castShadow = true; gruppo.add(me); };
+        add(r.r, 215, GOMMA, 0); add(r.r * 0.62, 222, CERCHIO, 0); add(r.r * 0.2, 232, PLASTICA, 0);
+        const parafango = new T.Mesh(new T.CylinderGeometry((r.r + 45) * MM, (r.r + 45) * MM, 60 * MM, 40, 1, true, Math.PI / 2, Math.PI), NERO);
+        parafango.rotation.x = Math.PI / 2; parafango.rotation.z = Math.PI; parafango.position.set(r.c[0] * MM, r.c[1] * MM, (lato < 0 ? -45 : W + 45) * MM); gruppo.add(parafango);
+      });
+      // passaruota interni e carico
+      (S.scatole || []).forEach(b => {
+        if (b.tipo === 'pr') { box(b.min[0], b.min[1], b.min[2], b.max[0], b.max[1], b.max[2], LEGNO_P); return; }
+        if (b.tipo !== 'pezzo') return;
+        const m = mat({ color: col(b.col), roughness: b.col[0] > 190 && b.col[2] < 120 ? 0.85 : 0.5, metalness: 0.05 }); m.userData.proprio = true;
+        const me = box(b.min[0], b.min[1], b.min[2], b.max[0], b.max[1], b.max[2], m);
+        me.userData.pick = b.pick;
+        const e = new T.LineSegments(new T.EdgesGeometry(me.geometry), new T.LineBasicMaterial({ color: 0x000000, transparent: true, opacity: 0.18 }));
+        me.add(e);
+        if (b.pick) pickabili.push(me);
+      });
+    }
+    function camPos() {
+      const cp = Math.cos(S.pitch);
+      return [S.target[0] + S.dist * cp * Math.cos(S.yaw), S.target[1] + S.dist * Math.sin(S.pitch), S.target[2] + S.dist * cp * Math.sin(S.yaw)];
+    }
+    const proietta3 = (p, w, h) => { const v = new T.Vector3(p[0] * MM, p[1] * MM, p[2] * MM).project(camera); return [(v.x + 1) / 2 * w, (1 - v.y) / 2 * h, v.z < 1 ? 100 : 0]; };
+    function render() {
+      const w = el.clientWidth, h = el.clientHeight; if (!w || !h) return;
+      const k = S.scatole;
+      if (k !== chiave) { chiave = k; costruisci(); }
+      renderer.setSize(w, h, false); tela.style.width = '100%'; tela.style.height = '100%';
+      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      if (sopra.width !== Math.round(w * dpr) || sopra.height !== Math.round(h * dpr)) { sopra.width = Math.round(w * dpr); sopra.height = Math.round(h * dpr); }
+      camera.aspect = w / h; camera.updateProjectionMatrix();
+      const p = camPos(), tg = S.target;
+      camera.position.set(p[0] * MM, p[1] * MM, p[2] * MM); camera.up.set(0, 1, 0); camera.lookAt(tg[0] * MM, tg[1] * MM, tg[2] * MM);
+      const t = new T.Vector3(tg[0] * MM, tg[1] * MM, tg[2] * MM);
+      sole.target.position.copy(t); sole.position.copy(t).add(new T.Vector3(-3.5, 9, 5));
+      fill.target.position.copy(t); fill.position.copy(t).add(new T.Vector3(6, 3, -6));
+      // pareti rivolte verso chi guarda: trasparenti, così si vede il carico
+      pannelli.forEach(me => {
+        const verso = camera.position.clone().sub(me.position).dot(me.userData.n) > 0;
+        me.material.opacity = verso ? 0.08 : 0.97; me.material.depthWrite = !verso; me.castShadow = !verso;
+      });
+      pickabili.forEach(me => { const s = S.sel && me.userData.pick === S.sel; me.material.emissive.setHex(s ? 0x2a6f7a : 0x000000); });
+      renderer.render(scena, camera);
+      // etichette e quote
+      g2.setTransform(dpr, 0, 0, dpr, 0, 0); g2.clearRect(0, 0, w, h);
+      const fg = getComputedStyle(document.documentElement).getPropertyValue('--fg').trim() || '#2b2c30', occupate = [];
+      const pill = (testo, px, py, forte) => {
+        g2.font = `700 ${forte ? 13 : 11}px Barlow, "Helvetica Neue", Arial, sans-serif`;
+        const tw = g2.measureText(testo).width + (forte ? 16 : 12), th = forte ? 22 : 17, r = [px - tw / 2, py - th / 2, tw, th];
+        if (occupate.some(e => r[0] < e[0] + e[2] && e[0] < r[0] + r[2] && r[1] < e[1] + e[3] && e[1] < r[1] + r[3])) return;
+        occupate.push(r);
+        g2.fillStyle = forte ? '#0098aa' : 'rgba(255,255,255,.94)'; g2.strokeStyle = forte ? '#0098aa' : 'rgba(0,0,0,.12)';
+        g2.beginPath(); if (g2.roundRect) g2.roundRect(r[0], r[1], r[2], r[3], th / 2); else g2.rect(r[0], r[1], r[2], r[3]); g2.fill(); g2.stroke();
+        g2.fillStyle = forte ? '#ffffff' : '#2b2c30'; g2.textAlign = 'center'; g2.textBaseline = 'middle'; g2.fillText(testo, px, py + 1);
+      };
+      const quota = (a, b2, tick, testo) => {
+        const pa = proietta3(a, w, h), pb = proietta3(b2, w, h); if (!pa[2] || !pb[2]) return;
+        const q = (p, s) => proietta3([p[0] + s * tick[0], p[1] + s * tick[1], p[2] + s * tick[2]], w, h);
+        const t1 = q(a, 1), t2 = q(a, -1), t3 = q(b2, 1), t4 = q(b2, -1);
+        g2.strokeStyle = fg; g2.lineWidth = 1.2; g2.globalAlpha = 0.9;
+        g2.beginPath(); g2.moveTo(pa[0], pa[1]); g2.lineTo(pb[0], pb[1]); g2.moveTo(t1[0], t1[1]); g2.lineTo(t2[0], t2[1]); g2.moveTo(t3[0], t3[1]); g2.lineTo(t4[0], t4[1]); g2.stroke();
+        g2.globalAlpha = 1; pill(testo, (pa[0] + pb[0]) / 2, (pa[1] + pb[1]) / 2);
+      };
+      if (S.sel) { const me = pickabili.find(x => x.userData.pick === S.sel); if (me) { const bb = new T.Box3().setFromObject(me), c = bb.getCenter(new T.Vector3()); const pp = proietta3([c.x / MM, bb.max.y / MM + 40, c.z / MM], w, h); if (pp[2]) pill(S.sel.titolo, pp[0], pp[1], true); } }
+      (S.etichette || []).forEach(e => { const pp = proietta3(e.p, w, h); if (pp[2]) pill(e.testo, pp[0], pp[1], e.forte); });
+      if (S.mostraQuote && S.quote) S.quote.forEach(q => quota(q[0], q[1], q[2], q[3]));
+    }
+    let inAttesa = false;
+    function richiedi() {
+      if (inAttesa) return; inAttesa = true;
+      requestAnimationFrame(() => {
+        inAttesa = false; let ancora = false;
+        if (S.volo) {
+          const v = S.volo; v.t = Math.min(1, v.t + 0.07); const e = 1 - Math.pow(1 - v.t, 3);
+          S.yaw = v.da.yaw + (v.a.yaw - v.da.yaw) * e; S.pitch = v.da.pitch + (v.a.pitch - v.da.pitch) * e; S.dist = v.da.dist + (v.a.dist - v.da.dist) * e;
+          S.target = v.da.target.map((x, i) => x + (v.a.target[i] - x) * e);
+          if (v.t >= 1) S.volo = null; else ancora = true;
+        }
+        render(); if (ancora) richiedi();
+      });
+    }
+    function inquadra(tipo, subito) {
+      S.vista = tipo;
+      const [a, b] = S.box, r = 0.5 * Math.hypot(b[0] - a[0], b[1] - a[1], b[2] - a[2]);
+      const w = el.clientWidth || 700, h = el.clientHeight || 420, vf = 35 * Math.PI / 180, hf = 2 * Math.atan(Math.tan(vf / 2) * w / h);
+      const dist = r / Math.sin(Math.min(vf, hf) / 2) * (tipo === '3d' ? 0.86 : 0.8);
+      const meta = { yaw: { '3d': 0.62, alto: Math.PI / 2, retro: 0, lato: Math.PI / 2 }[tipo], pitch: { '3d': 0.42, alto: 1.54, retro: 0.1, lato: 0.05 }[tipo], dist, target: [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2, (a[2] + b[2]) / 2] };
+      if (subito) { Object.assign(S, meta); S.volo = null; richiedi(); return; }
+      let dy = meta.yaw - S.yaw; while (dy > Math.PI) dy -= 2 * Math.PI; while (dy < -Math.PI) dy += 2 * Math.PI;
+      S.volo = { da: { yaw: S.yaw, pitch: S.pitch, dist: S.dist, target: S.target.slice() }, a: Object.assign(meta, { yaw: S.yaw + dy }), t: 0 };
+      richiedi();
+    }
+    new ResizeObserver(() => richiedi()).observe(el);
+    const punt = new Map(); let mosso = 0, dPinch = 0;
+    tela.addEventListener('pointerdown', e => { try { tela.setPointerCapture(e.pointerId); } catch (x) {} punt.set(e.pointerId, [e.clientX, e.clientY]); mosso = 0; if (punt.size === 2) { const [p, q] = [...punt.values()]; dPinch = Math.hypot(p[0] - q[0], p[1] - q[1]); } });
+    tela.addEventListener('pointermove', e => {
+      if (!punt.has(e.pointerId)) return;
+      const prec = punt.get(e.pointerId); punt.set(e.pointerId, [e.clientX, e.clientY]);
+      if (punt.size === 1) { const dx = e.clientX - prec[0], dy = e.clientY - prec[1]; mosso += Math.abs(dx) + Math.abs(dy); S.yaw -= dx * 0.008; S.pitch = Math.max(0.02, Math.min(1.54, S.pitch + dy * 0.008)); S.volo = null; }
+      else if (punt.size === 2) { const [p, q] = [...punt.values()], d = Math.hypot(p[0] - q[0], p[1] - q[1]); if (dPinch) S.dist = Math.max(1500, Math.min(40000, S.dist * dPinch / d)); dPinch = d; mosso += 10; }
+      richiedi();
+    });
+    tela.addEventListener('pointerup', e => {
+      if (punt.size === 1 && mosso < 6) {
+        const r = tela.getBoundingClientRect(), ndc = new T.Vector2((e.clientX - r.left) / r.width * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1);
+        const rc = new T.Raycaster(); rc.setFromCamera(ndc, camera);
+        const hit = rc.intersectObjects(pickabili, false)[0];
+        S.sel = hit ? hit.object.userData.pick : null; onScegli(S.sel); richiedi();
+      }
+      punt.delete(e.pointerId); if (punt.size < 2) dPinch = 0;
+    });
+    tela.addEventListener('pointercancel', e => { punt.delete(e.pointerId); });
+    tela.addEventListener('wheel', e => { e.preventDefault(); S.dist = Math.max(1500, Math.min(40000, S.dist * Math.exp(e.deltaY * 0.0012))); S.volo = null; richiedi(); }, { passive: false });
+    window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => richiedi());
+    return { S, richiedi, inquadra };
+  }
+  /* vista del furgone: parte con il Canvas 2D, passa al 3D realistico appena la libreria è pronta */
+  function creaVistaFurgone(el, onScegli) {
+    const base = creaVista(el, onScegli);
+    let impl = base, provato = false;
+    const prova = () => {
+      if (provato) return; provato = true;
+      caricaThree().then(() => {
+        const v3 = creaVista3(el, onScegli, base.S);
+        if (!v3) return;
+        const vecchia = el.querySelector('canvas:not(.tela3d):not(.sopra3d)'); if (vecchia) vecchia.style.display = 'none';
+        impl = v3; v3.richiedi();
+      }).catch(() => {});
+    };
+    return { S: base.S, richiedi: () => { if (base.S.scatole.length) prova(); impl.richiedi(); }, inquadra: (t, s) => { prova(); impl.inquadra(t, s); } };
+  }
+  const vistaF = creaVistaFurgone($('visore-f'), pick => {
     $('info-f').innerHTML = pick ? pick.info : '<b>Clicca il carico</b><br><span class="muted">per vedere cliente, riferimenti e posizione.</span>';
   });
   function scena3dFurgone(nuova) {
@@ -3194,7 +3437,7 @@ ${JSON.stringify(stesse.map(perChat))}`;
     et.push({ p: [-900, H * 0.84 + 120, W / 2], testo: 'Cabina' }, { p: [L + 80, H + 120, W / 2], testo: 'Porte' });
     vistaF.S.scatole = s; vistaF.S.ruote = ruote; vistaF.S.etichette = et;
     vistaF.S.quote = [[[0, -70, W + 200], [L, -70, W + 200], [0, 0, 40], 'L ' + num(L) + ' mm'], [[L + 160, -70, 0], [L + 160, -70, W], [40, 0, 0], 'l ' + num(W) + ' mm'], [[L + 160, 0, W + 120], [L + 160, H, W + 120], [40, 0, 0], 'H ' + num(H) + ' mm']];
-    vistaF.S.box = [[-2350, -700, -40], [L + 200, H + 60, W + 40]];
+    vistaF.S.box = [[-2350, -700, -40], [L + 200, H + 60, W + 40]]; vistaF.S.van = { L, W, H };
     if (nuova) { vistaF.S.sel = null; $('info-f').innerHTML = '<b>Clicca il carico</b><br><span class="muted">per vedere cliente, riferimenti e posizione.</span>'; vistaF.inquadra(vistaF.S.vista || '3d', true); }
     else { if (vistaF.S.sel && !s.some(b => b.pick === vistaF.S.sel)) vistaF.S.sel = null; vistaF.richiedi(); }
     const piene = p.viaggi.filter(pienoV);
@@ -3447,16 +3690,28 @@ ${JSON.stringify(stesse.map(perChat))}`;
   }
   const eur = (x, d) => '€ ' + num(x, d == null ? 2 : d);
   function fzRiquadro() {
-    const a = FZ.allu, quando = FZ.fonte === 'live' ? 'dati FZ IQ aggiornati ogni mattina' : FZ.fonte === 'istantanea' ? 'istantanea dei dati FZ del ' + new Date(FZ.quando).toLocaleDateString('it-IT') + ' · accedi per i dati del giorno' : 'accedi con FZ IQ per i dati reali';
+    const a = FZ.allu, quando = FZ.fonte === 'live' ? 'dati FZ IQ aggiornati ogni giorno alle 13:00 e alle 19:00' : FZ.fonte === 'istantanea' ? 'istantanea dei dati FZ del ' + new Date(FZ.quando).toLocaleDateString('it-IT') + ' · accedi per i dati del giorno' : 'accedi con FZ IQ per i dati reali';
     const nP = Object.keys(FZ.profili).length, nD = Object.keys(FZ.detr).length;
     const allu = a ? `<div class="allu"><div><span>Alluminio LME cash</span><b>${num(a.lme_usd_t)} $/t</b><small>${esc(new Date(a.data).toLocaleDateString('it-IT', { day: 'numeric', month: 'long' }))}${a.eur_usd ? ' · cambio BCE ' + num(a.eur_usd, 4) : ''}</small></div>
         <div><span>LME in euro</span><b>${a.lme_eur_kg != null ? eur(a.lme_eur_kg, 3) + '/kg' : '—'}</b><small>dollari ÷ cambio ÷ 1000</small></div>
         <div><span>+ premio profili</span><b>${a.premio_eur_kg != null ? eur(a.premio_eur_kg, 3) + '/kg' : '—'}</b><small>fatture Mago ultimi 90 gg ${a.mago_eur_kg != null ? eur(a.mago_eur_kg, 2) + '/kg' : ''} − LME medio</small></div>
         <div class="forte"><span>Profilo stimato oggi</span><b>${a.profilo_eur_kg != null ? eur(a.profilo_eur_kg, 2) + '/kg' : '—'}</b><small>usato per il valore dell'alluminio</small></div></div>`
       : `<p class="muted">Prezzo dell'alluminio non disponibile.</p>`;
-    return `${allu}<p class="muted piccolo">${esc(quando)}${nP ? ` · ${num(nP)} profili con kg/m da Mago · ${num(nD)} tagli ricavati dagli ordini FZTEC` : ''}</p>`;
+    return `${allu}${notaAllu()}<p class="muted piccolo">${esc(quando)}${nP ? ` · ${num(nP)} profili con kg/m da Mago · ${num(nD)} tagli ricavati dagli ordini FZTEC` : ''}</p>`;
   }
   const prezzoAllu = () => (FZ.allu && FZ.allu.profilo_eur_kg != null ? +FZ.allu.profilo_eur_kg : null);
+  const URL_LME = 'https://www.westmetall.com/en/markdaten.php?action=table&field=LME_Al_cash', URL_BCE = 'https://www.ecb.europa.eu/stats/policy_and_exchange_rates/euro_reference_exchange_rates/html/index.en.html';
+  function notaAllu() {
+    const a = FZ.allu; if (!a || a.profilo_eur_kg == null) return '';
+    const g = d => new Date(d).toLocaleDateString('it-IT', { day: 'numeric', month: 'long', year: 'numeric' });
+    const agg = a.updated_at ? new Date(a.updated_at) : null, giorni = agg ? Math.floor((Date.now() - agg) / 864e5) : null;
+    const quando = agg ? `${agg.toLocaleDateString('it-IT', { day: 'numeric', month: 'long' })} alle ${agg.toLocaleTimeString('it-IT', { hour: '2-digit', minute: '2-digit' })}` : '';
+    return `<div class="nota-allu"><b>Prezzo dell'alluminio: ${eur(a.profilo_eur_kg, 2)}/kg</b> (quotazione del ${esc(g(a.data))})<br>
+      = LME Aluminium Cash-Settlement <b>${num(a.lme_usd_t)} $/t</b> (London Metal Exchange, fonte <a href="${URL_LME}" target="_blank" rel="noopener">Westmetall</a>)
+      ÷ cambio BCE <b>${a.eur_usd ? num(a.eur_usd, 4) : '—'}</b> (<a href="${URL_BCE}" target="_blank" rel="noopener">Banca Centrale Europea</a>) = ${a.lme_eur_kg != null ? eur(a.lme_eur_kg, 2) : '—'}/kg
+      + premio profili ${a.premio_eur_kg != null ? eur(a.premio_eur_kg, 2) : '—'}/kg (vostre fatture d'acquisto profili degli ultimi 90 giorni${a.mago_eur_kg != null ? ', media ' + eur(a.mago_eur_kg, 2) + '/kg' : ''}, meno l'LME medio dello stesso periodo).<br>
+      <span class="muted">Si aggiorna da solo ogni giorno alle 13:00 e alle 19:00. ${quando ? 'Ultimo aggiornamento: ' + esc(quando) + '.' : ''}</span>${giorni != null && giorni >= 3 ? ` <span class="pill warn">non aggiornato da ${giorni} giorni</span>` : ''}</div>`;
+  }
 
   /* --- catalogo: memoria locale e condivisa --- */
   const CAT_LOCALE = 'piano-casse-catalogo-v1';
